@@ -58,7 +58,7 @@ function freshestStreamText(remote: string, local: string, field: string, messag
 }
 
 function reconcileMessage(local: Message | undefined, remote: Message): Message {
-  if (!local) return remote;
+  if (!local || local === remote) return remote;
   if (local.status !== "streaming" && remote.status === "streaming") return local;
   if (local.status === "streaming" && remote.status !== "streaming") return remote;
   if (local.status !== "streaming" && remote.status !== "streaming") {
@@ -77,17 +77,19 @@ function reconcileMessage(local: Message | undefined, remote: Message): Message 
   };
 }
 
-export function mergeStreamingMessages(current: SessionTree | undefined, incoming: SessionTree): SessionTree {
+export function mergeStreamingMessages(current: SessionTree | undefined, incoming: SessionTree, removed?: ReadonlySet<string>): SessionTree {
   if (!current || current.session.id !== incoming.session.id) return incoming;
   const currentById = new Map(current.messages.map((message) => [message.id, message]));
   const incomingIds = new Set(incoming.messages.map((message) => message.id));
+  const localOnly = current.messages.filter((local) => !incomingIds.has(local.id) && !removed?.has(local.id));
   return {
     ...incoming,
+    ...(localOnly.length && { tree_revision: undefined }),
     // Read/selection snapshots can predate a locally created message.
     // Successful idle mutations replace the tree cache instead of using this merge.
     messages: [
       ...incoming.messages.map((remote) => reconcileMessage(currentById.get(remote.id), remote)),
-      ...current.messages.filter((local) => !incomingIds.has(local.id))
+      ...localOnly
     ]
   };
 }

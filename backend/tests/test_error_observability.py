@@ -24,7 +24,7 @@ from app.database import Base, get_db
 from app.main import create_app
 from app.services import generation as generation_service, providers, token_counter
 from app.services.errors import ApplicationError
-from app.services.prompt_builder import LoreCandidate, _match_key, _regex_parts, activate_lore, build_context
+from app.services.prompt_builder import LoreCandidate, _match_key, _regex_parts, _ScanText, activate_lore, build_context
 from app.services.st_custom_params import convert_custom_request_settings
 from app.services.st_import import load_character_upload, load_worldbook_upload
 from app.services.tree import create_message
@@ -90,7 +90,7 @@ def test_worldbook_regex_distinguishes_plain_paths_valid_regex_and_invalid_regex
     assert _regex_parts("/citadel\\s+gate/im") == (r"citadel\s+gate", re.IGNORECASE | re.MULTILINE)
 
     with pytest.raises(re.error):
-        _match_key("/[unclosed/i", "sample text", case_sensitive=False, whole_words=False)
+        _match_key("/[unclosed/i", _ScanText("sample text"), case_sensitive=False, whole_words=False)
 
     candidates = [
         LoreCandidate(id="path-entry", worldbook_id="wb", keys=["/api/v1/items"], secondary_keys=[], content="Path lore", order=1),

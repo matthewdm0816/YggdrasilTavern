@@ -1,13 +1,13 @@
 import { displayMessageText } from "../lib/macros";
 import { useMessageMacroContext } from "./MessageMacroProvider";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitFork, Globe2, Network, RefreshCcw, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { api, SessionTree, WorldBook } from "../lib/api";
+import { api, APIProfile, SessionTree, WorldBook } from "../lib/api";
 import { markdownPreviewText } from "../lib/markdownPreview";
 import { nearbyBranchGroups } from "../features/chat/nearbyBranches";
 import "../styles/inspector.css";
-import { CollapsibleSection } from "./CollapsibleSection";
+import { CollapsibleSection, useSectionExpansion } from "./CollapsibleSection";
 import { GlobalPromptPanel } from "./GlobalPromptPanel";
 import { GlobalWorldbookRegexPanel } from "./GlobalWorldbookRegexPanel";
 import { ContextPreviewPanel } from "./ContextPreviewPanel";
@@ -18,6 +18,8 @@ type Props = {
   tree?: SessionTree;
   selectedSessionId: string | null;
   activeProfileId: string;
+  activeProfile?: APIProfile;
+  visible?: boolean;
   worldbooks: WorldBook[];
   onOpenTree?: () => void;
   onSelectMessage: (messageId: string) => Promise<void>;
@@ -32,6 +34,8 @@ export function WorkspaceInspector({
   tree,
   selectedSessionId,
   activeProfileId,
+  activeProfile,
+  visible = true,
   worldbooks,
   onOpenTree,
   onSelectMessage,
@@ -54,10 +58,23 @@ export function WorkspaceInspector({
   const allNearbyGroups = useMemo(() => nearbyBranchGroups(currentTree), [currentTree]);
   const nearbyGroups = allNearbyGroups.slice(0, 6);
 
+  const previewExpansion = useSectionExpansion("yggdrasil-tavern.inspector.context-preview.expanded");
+  const previewVisible = visible && previewExpansion.expanded;
+  const model = activeProfile?.model_catalog.find((item) => item.id === activeProfile.model);
+  const queryClient = useQueryClient();
+  const previewKey = ["context-preview", selectedSessionId, activeProfileId, currentTree?.active_path_ids.join(":"),
+    activeProfile?.model, activeProfile?.input_token_limit, activeProfile?.output_token_limit,
+    model?.max_input_tokens, model?.max_output_tokens, model?.max_total_tokens];
   const previewQuery = useQuery({
-    queryKey: ["context-preview", selectedSessionId, activeProfileId, currentTree?.active_path_ids.join(":")],
-    queryFn: () => api.contextPreview(selectedSessionId!, activeProfileId),
-    enabled: Boolean(selectedSessionId)
+    queryKey: previewKey,
+    queryFn: ({ signal }) => api.contextPreview(selectedSessionId!, activeProfileId, signal),
+    enabled: previewVisible && Boolean(currentTree) && (!activeProfileId || Boolean(activeProfile)),
+    // Reopening the current preview can reuse it. Discard a path's large response
+    // when selection moves away: the endpoint always compiles the server's current path.
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always"
   });
 
   async function selectBranch(messageId: string) {
@@ -89,7 +106,13 @@ export function WorkspaceInspector({
           <h2>分支与设置</h2>
         </div>
         <div className="pane-header-actions">
-          <button className="icon-button" type="button" title="刷新当前会话上下文" aria-label="刷新当前会话上下文" disabled={!selectedSessionId} onClick={() => void previewQuery.refetch()}>
+          <button className="icon-button" type="button" title="刷新当前会话上下文" aria-label="刷新当前会话上下文" disabled={!currentTree || previewQuery.isFetching} onClick={() => {
+            if (previewExpansion.expanded) void previewQuery.refetch();
+            else {
+              void queryClient.invalidateQueries({ queryKey: previewKey, exact: true, refetchType: "none" });
+              previewExpansion.changeExpanded(true);
+            }
+          }}>
             <RefreshCcw size={17} />
           </button>
           {onCloseMobile && (
@@ -177,7 +200,8 @@ export function WorkspaceInspector({
         </div>
       )}
 
-      <ContextPreviewPanel selectedSessionId={selectedSessionId} previewQuery={previewQuery} worldbooks={worldbooks} />
+      <ContextPreviewPanel selectedSessionId={selectedSessionId} previewQuery={previewQuery} worldbooks={worldbooks}
+        expansion={previewExpansion} visible={previewVisible} />
     </aside>
   );
 }

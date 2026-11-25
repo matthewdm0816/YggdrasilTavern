@@ -6,8 +6,6 @@ type Props = {
   contentId: string;
   title: string;
   icon: ReactNode;
-  storageKey: string;
-  defaultExpanded?: boolean;
   className?: string;
   headerMeta?: ReactNode;
   children: ReactNode;
@@ -36,37 +34,28 @@ function readPersistedState(storageKey: string, defaultExpanded: boolean) {
   return defaultExpanded;
 }
 
-export function CollapsibleSection({
-  contentId,
-  title,
-  icon,
-  storageKey,
-  defaultExpanded = false,
-  className = "tool-section",
-  headerMeta,
-  children
-}: Props) {
+export function useSectionExpansion(storageKey: string, defaultExpanded = false) {
   const [expanded, setExpanded] = useState(() => readPersistedState(storageKey, defaultExpanded));
-
-  function toggleExpanded() {
-    setExpanded((current) => {
-      const next = !current;
-
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem(userStorageKey(storageKey), String(next));
-        } catch (error) {
-          console.error(
-            `Failed to save collapsible section state to localStorage key "${storageKey}":`,
-            error
-          );
-        }
+  function changeExpanded(next: boolean) {
+    setExpanded(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(userStorageKey(storageKey), String(next));
+      } catch (error) {
+        console.error(`Failed to save collapsible section state for "${storageKey}":`, error);
       }
-
-      return next;
-    });
+    }
   }
+  return { expanded, changeExpanded };
+}
 
+export function CollapsibleSection({ storageKey, defaultExpanded, ...props }: Props & { storageKey: string; defaultExpanded?: boolean }) {
+  const expansion = useSectionExpansion(storageKey, defaultExpanded);
+  return <ControlledCollapsibleSection {...props} {...expansion} />;
+}
+
+export function ControlledCollapsibleSection({ contentId, title, icon, className = "tool-section", headerMeta,
+  children, expanded, changeExpanded }: Props & ReturnType<typeof useSectionExpansion>) {
   return (
     <section className={className} data-collapsed={!expanded}>
       <button
@@ -74,7 +63,7 @@ export function CollapsibleSection({
         className="section-title collapsible-section-toggle"
         aria-expanded={expanded}
         aria-controls={contentId}
-        onClick={toggleExpanded}
+        onClick={() => changeExpanded(!expanded)}
       >
         {icon}
         <span className="collapsible-section-title">{title}</span>

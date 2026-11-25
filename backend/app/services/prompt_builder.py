@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Iterable, List, Optional, Sequence
 
 from sqlalchemy import select
@@ -112,7 +113,27 @@ def _regex_parts(key: str) -> Optional[tuple[str, int]]:
     return pattern, flags
 
 
-def _match_key(key: str, text: str, *, case_sensitive: bool, whole_words: bool) -> bool:
+_ASCII_CASE_MAP = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZİıſK",
+    "abcdefghijklmnopqrstuvwxyziisk",
+)
+
+
+@dataclass
+class _ScanText:
+    text: str
+
+    @cached_property
+    def ascii_folded(self) -> str:
+        # Length-preserving: offsets can be checked against the original Unicode text.
+        return self.text.translate(_ASCII_CASE_MAP)
+
+    @cached_property
+    def lower(self) -> str:
+        return self.text.lower()
+
+
+def _match_key(key: str, scan: _ScanText, *, case_sensitive: bool, whole_words: bool) -> bool:
     if not key:
         return False
     regex = _regex_parts(key)
@@ -120,14 +141,33 @@ def _match_key(key: str, text: str, *, case_sensitive: bool, whole_words: bool) 
         pattern, flags = regex
         if not case_sensitive:
             flags |= re.IGNORECASE
-        return re.search(pattern, text, flags) is not None
+        return re.search(pattern, scan.text, flags) is not None
 
     if whole_words:
         flags = 0 if case_sensitive else re.IGNORECASE
-        return re.search(rf"\b{re.escape(key)}\b", text, flags) is not None
+        pattern = re.compile(rf"\b{re.escape(key)}\b", flags)
+        if case_sensitive or key.lower() == key.upper() == key:
+            haystack, needle = scan.text, key
+        elif key.isascii() or all(c.isascii() or c.lower() == c.upper() == c for c in key):
+            # Python's Unicode IGNORECASE also pairs ASCII letters with İ, ı, ſ and K.
+            haystack, needle = scan.ascii_folded, key.lower()
+        else:
+            return pattern.search(scan.text) is not None
+        # The leading word boundary prevents re from skipping to a literal prefix.
+        # Check boundaries at literal hits. For common fragments inside larger
+        # words, hand the remaining dense search back to the native regex loop.
+        start = 0
+        for _ in range(8):
+            pos = haystack.find(needle, start)
+            if pos < 0:
+                return False
+            if pattern.match(scan.text, pos):
+                return True
+            start = pos + 1
+        return pattern.search(scan.text, start) is not None
     if case_sensitive:
-        return key in text
-    return key.lower() in text.lower()
+        return key in scan.text
+    return key.lower() in scan.lower
 
 
 def _validate_candidate_regex_keys(
@@ -202,7 +242,7 @@ def _prepare_worldbooks_for_scan(
     return prepared
 
 
-def _matches_any(keys: Iterable[str], text: str, candidate: LoreCandidate) -> bool:
+def _matches_any(keys: Iterable[str], text: _ScanText, candidate: LoreCandidate) -> bool:
     return any(
         _match_key(
             key,
@@ -230,27 +270,27 @@ def activate_lore(
     ),), messages, diagnostics=diagnostics)
 
 
-def _lore_matches(candidate: LoreCandidate, text: str) -> bool:
+def _lore_matches(candidate: LoreCandidate, text: _ScanText) -> bool:
     return candidate.constant or (
         _matches_any(candidate.keys, text, candidate)
         and (not candidate.selective or _matches_any(candidate.secondary_keys, text, candidate))
     )
 
 
-def _lore_triggers(candidate: LoreCandidate, chat_text: str, sources: List[LoreCandidate]) -> tuple[tuple[str, str], ...]:
+def _lore_triggers(candidate: LoreCandidate, scan: _ScanText, chat_length: int, sources: List[LoreCandidate]) -> tuple[tuple[str, str], ...]:
     """Attribute matched spans, including regular expressions crossing source boundaries."""
     if candidate.constant or not sources:
         return ()
-    text = chat_text
+    end = chat_length
     ranges = []
     for source in sources:
-        start = len(text) + 1
-        text += "\n" + source.content
-        ranges.append((start, len(text), source))
+        start = end + 1
+        end = start + len(source.content)
+        ranges.append((start, end, source))
     matched = set()
     keys = candidate.keys + (candidate.secondary_keys if candidate.selective else [])
     for key in keys:
-        if not _match_key(key, text, case_sensitive=candidate.case_sensitive, whole_words=candidate.match_whole_words):
+        if not _match_key(key, scan, case_sensitive=candidate.case_sensitive, whole_words=candidate.match_whole_words):
             continue
         regex = _regex_parts(key)
         pattern, flags = regex if regex else (re.escape(key), 0)
@@ -259,7 +299,7 @@ def _lore_triggers(candidate: LoreCandidate, chat_text: str, sources: List[LoreC
         if not candidate.case_sensitive:
             flags |= re.IGNORECASE
         # _match_key already validated this expression against this same text.
-        for match in re.finditer(pattern, text, flags):
+        for match in re.finditer(pattern, scan.text, flags):
             for start, end, source in ranges:
                 overlaps = match.start() < end and match.end() > start
                 zero_width_at_source = match.start() == match.end() and start <= match.start() <= end
@@ -280,7 +320,7 @@ def activate_lore_books(
     accepted: set[tuple[str, str]] = set()
     used = {book.id: 0 for book in worldbooks}
     pool: List[LoreCandidate] = []
-    chat_cache: dict[int, str] = {}
+    chat_cache: dict[int, _ScanText] = {}
     records = [(book, candidate) for book in worldbooks for candidate in sorted(book.candidates, key=lambda item: item.order)
                if candidate.enabled and candidate.content.strip()]
     levels = sorted({candidate.delay_until_recursion for book, candidate in records
@@ -292,7 +332,7 @@ def activate_lore_books(
         eligible = False
         # The pool only grows between passes, so join it once per pass and depth.
         pool_text = "".join("\n" + source.content for source in pool)
-        scan_cache: dict[int, str] = {}
+        scan_cache: dict[int, _ScanText] = {}
         for book, candidate in records:
             identity = (candidate.worldbook_id, candidate.id)
             if identity in accepted:
@@ -307,16 +347,17 @@ def activate_lore_books(
             depth = candidate.depth if candidate.depth is not None else book.scan_depth
             if depth not in chat_cache:
                 selected = messages[-depth:] if depth > 0 else []
-                chat_cache[depth] = "\n".join(f"{message.speaker or message.role}: {message.content}" for message in selected)
+                chat_cache[depth] = _ScanText("\n".join(f"{message.speaker or message.role}: {message.content}" for message in selected))
             chat_text = chat_cache[depth]
             if depth not in scan_cache:
-                scan_cache[depth] = chat_text + pool_text
-            if not _lore_matches(candidate, scan_cache[depth]):
+                scan_cache[depth] = _ScanText(chat_text.text + pool_text) if pool_text else chat_text
+            scan = scan_cache[depth]
+            if not _lore_matches(candidate, scan):
                 continue
             size = count_text_tokens(candidate.content)
             if book.token_budget > 0 and used[book.id] + size > book.token_budget:
                 continue
-            triggers = _lore_triggers(candidate, chat_text, pool) if step > 0 else ()
+            triggers = _lore_triggers(candidate, scan, len(chat_text.text), pool) if step > 0 else ()
             reason = ("recursion" if step > 0 and not _lore_matches(candidate, chat_text) else
                       "recursion_delay" if step > 0 else "constant" if candidate.constant else "message")
             result = replace(candidate, activation_reason=reason, recursion_step=step, triggered_by=triggers)

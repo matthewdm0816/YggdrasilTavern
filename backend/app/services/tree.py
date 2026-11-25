@@ -5,10 +5,10 @@ from collections.abc import Sequence
 from typing import List, Literal, Optional
 
 from sqlalchemy import delete, func, inspect as sa_inspect, select, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 from sqlalchemy.sql.base import ExecutableOption
 
-from .. import models
+from .. import models, schemas
 from .errors import ApplicationError
 from .token_counter import count_text_tokens
 from .macros import expand_message_content
@@ -28,15 +28,16 @@ def get_message_or_404(db: Session, message_id: str) -> models.Message:
     return message
 
 
-def list_messages(db: Session, session_id: str) -> List[models.Message]:
-    return list(
-        db.scalars(
-            select(models.Message)
-            .options(selectinload(models.Message.generation_run).defer(models.GenerationRun.prompt_snapshot))
-            .where(models.Message.session_id == session_id)
-            .order_by(models.Message.parent_id.is_not(None), models.Message.sort_order, models.Message.created_at)
-        )
+def list_messages(db: Session, session_id: str, *, ids: Optional[Sequence[str]] = None) -> List[models.Message]:
+    stmt = (
+        select(models.Message)
+        .options(selectinload(models.Message.generation_run).defer(models.GenerationRun.prompt_snapshot))
+        .where(models.Message.session_id == session_id)
+        .order_by(models.Message.parent_id.is_not(None), models.Message.sort_order, models.Message.created_at)
     )
+    if ids is not None:
+        stmt = stmt.where(models.Message.id.in_(ids)).execution_options(populate_existing=True)
+    return list(db.scalars(stmt))
 
 
 def siblings(db: Session, message: models.Message) -> List[models.Message]:
@@ -248,6 +249,60 @@ def select_message(db: Session, message: models.Message) -> models.ChatSession:
         db.commit()
         db.refresh(session)
         return session
+    except Exception:
+        db.rollback()
+        raise
+
+
+def select_cached_branch(
+    db: Session, session_id: str, request: schemas.BranchSelectionIn,
+) -> schemas.BranchSelectionOut | schemas.BranchVersionsRequired:
+    session = get_session_or_404(db, session_id)
+    msg = models.Message
+    try:
+        serialize_session_writes(db, session)
+        nodes = list(db.scalars(
+            select(msg).where(msg.session_id == session_id).options(
+                load_only(msg.id, msg.session_id, msg.parent_id, msg.selected_child_id, msg.updated_at),
+                joinedload(msg.generation_run).load_only(models.GenerationRun.id, models.GenerationRun.updated_at),
+            )
+        ))
+        by_id = {node.id: node for node in nodes}
+        target = by_id.get(request.message_id)
+        if target is None:
+            raise ApplicationError(status_code=404, detail="Message not found in this session")
+        versions = {node.id: node.tree_version for node in nodes}
+        if request.known_versions is None and request.tree_revision != schemas.tree_revision(versions):
+            db.rollback()
+            return schemas.BranchVersionsRequired()
+        known = request.known_versions if request.known_versions is not None else versions
+        changed_ids = [key for key, version in versions.items() if known.get(key) != version]
+        removed_ids = sorted(known.keys() - versions.keys())
+
+        # All parent links are already in the identity map; the existing chain
+        # validation also handles older databases with dangling or cyclic links.
+        path = ancestor_path(db, target)
+        parents = [p for p, child in zip(path, path[1:]) if p.selected_child_id != child.id]
+        _select_path(db, session, path)
+        session.last_activity_at = models.utc_now()
+        db.flush()
+        for parent in parents:
+            versions[parent.id] = parent.tree_version
+        changed = []
+        for start in range(0, len(changed_ids), 500):
+            changed.extend(list_messages(db, session_id, ids=changed_ids[start:start + 500]))
+        result = schemas.BranchSelectionOut(
+            session=session,
+            active_path_ids=active_path_ids(db, session, messages=nodes),
+            tree_revision=schemas.tree_revision(versions),
+            selected_children=[schemas.SelectedChildUpdate(
+                id=p.id, selected_child_id=p.selected_child_id, updated_at=p.updated_at, tree_version=versions[p.id],
+            ) for p in parents],
+            changed_messages=changed,
+            removed_ids=removed_ids,
+        )
+        db.commit()
+        return result
     except Exception:
         db.rollback()
         raise

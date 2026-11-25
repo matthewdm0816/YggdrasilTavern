@@ -1,11 +1,13 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Eye } from "lucide-react";
 import type { ContextPreview, WorldBook } from "../lib/api";
-import { CollapsibleSection } from "./CollapsibleSection";
+import { ControlledCollapsibleSection, type useSectionExpansion } from "./CollapsibleSection";
 
 type Props = {
   selectedSessionId: string | null;
   previewQuery: UseQueryResult<ContextPreview, Error>;
+  expansion: ReturnType<typeof useSectionExpansion>;
+  visible: boolean;
   worldbooks?: WorldBook[];
 };
 
@@ -25,16 +27,16 @@ export function ActivatedLoreList({ entries, worldbooks = [] }: { entries: Conte
   </li>)}</ol>;
 }
 
-export function ContextPreviewPanel({ selectedSessionId, previewQuery, worldbooks }: Props) {
+export function ContextPreviewPanel({ selectedSessionId, previewQuery, worldbooks, expansion, visible }: Props) {
   return (
-      <CollapsibleSection
+      <ControlledCollapsibleSection
         contentId="inspector-context-preview-content"
         title="最终 Prompt 预览"
         icon={<Eye size={16} />}
-        storageKey="yggdrasil-tavern.inspector.context-preview.expanded"
+        {...expansion}
         className="inspector-section"
       >
-        <div className="context-preview">
+        {visible && <div className="context-preview">
           {previewQuery.isPending && selectedSessionId ? <p className="muted">正在编译预览…</p> : previewQuery.error ? <p className="field-error">{previewQuery.error instanceof Error ? previewQuery.error.message : String(previewQuery.error)}</p> : previewQuery.data ? (
             <>
               <div className="context-budget-summary">
@@ -48,7 +50,7 @@ export function ContextPreviewPanel({ selectedSessionId, previewQuery, worldbook
               <h3>激活的世界书条目</h3><ActivatedLoreList entries={previewQuery.data.activated_lore} worldbooks={worldbooks} />
             </>
           ) : <p className="muted">未选择会话</p>}
-        </div>
-      </CollapsibleSection>
+        </div>}
+      </ControlledCollapsibleSection>
   );
 }

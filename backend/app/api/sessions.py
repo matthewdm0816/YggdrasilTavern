@@ -27,6 +27,7 @@ from ..services.tree import (
     list_messages,
     prepare_tree_mutation,
     prune_empty_branches,
+    select_cached_branch,
     select_message,
     serialize_session_writes,
 )
@@ -341,6 +342,11 @@ def prune_empty_branches_endpoint(session_id: str, db: Session = Depends(get_db)
         session=session, messages=messages,
         active_path_ids=active_path_ids(db, session, messages=messages), deleted_count=deleted_count,
     )
+
+
+@router.post("/sessions/{session_id}/select")
+def select_session_branch(session_id: str, payload: schemas.BranchSelectionIn, db: Session = Depends(get_db)) -> schemas.BranchSelectionOut | schemas.BranchVersionsRequired:
+    return select_cached_branch(db, session_id, payload)
 
 
 @router.post("/messages/{message_id}/select", response_model=schemas.SessionTreeOut)

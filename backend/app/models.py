@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -340,6 +341,16 @@ class Message(TimestampMixin, Base):
         foreign_keys="GenerationRun.output_message_id",
         uselist=False,
     )
+
+    @property
+    def tree_version(self) -> str:
+        # SQLite reads UTC datetimes back without tzinfo. A just-flushed row
+        # must have the same version as the next request's freshly loaded row.
+        stamp = self.updated_at.replace(tzinfo=None).isoformat()
+        run = self.generation_run
+        if run is not None:
+            stamp += f"|{run.id}|{run.updated_at.replace(tzinfo=None).isoformat()}"
+        return hashlib.blake2s(stamp.encode(), digest_size=12).hexdigest()
 
 
 class GenerationRun(TimestampMixin, Base):

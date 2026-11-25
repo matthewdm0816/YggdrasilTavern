@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { Message, SessionTree } from "../../lib/api";
 import { GenerationRegistry } from "./GenerationRegistry";
 import { SessionSelectionQueue } from "./SessionSelectionQueue";
-import { loadTreeSnapshot, reconcileTreeSnapshot, treeQueryKey, upsertTreeMessage } from "./treeCache";
+import { applyBranchSelection, loadTreeSnapshot, reconcileTreeSnapshot, treeQueryKey, upsertTreeMessage } from "./treeCache";
 import { SessionTreeEpoch } from "./SessionTreeEpoch";
 
 function tree(sessionId: string, messages: Message[] = []): SessionTree {
@@ -39,6 +39,21 @@ function deferred<T>() {
 }
 
 describe("session concurrency", () => {
+  it("keeps streamed text and newly created replies when switching to another branch", () => {
+    const reply = { ...message("one", "start"), tree_version: "v1" };
+    const alternate = { ...reply, id: "alternate", content: "other" };
+    const base = tree("one", [reply, alternate]);
+    const fresh = { ...reply, content: "start next", thinking_content: "thinking", usage: { output_tokens: 18 } };
+    const created = { ...reply, id: "new-reply" };
+    const current = tree("one", [fresh, alternate, created]);
+    const next = applyBranchSelection(base, current, { session: base.session, tree_revision: "revision",
+      active_path_ids: ["alternate"], changed_messages: [], removed_ids: [], selected_children: [] });
+    expect(next.active_path_ids).toEqual(["alternate"]);
+    expect(next.messages).toContainEqual(fresh);
+    expect(next.messages).toContainEqual(created);
+    expect(next.tree_revision).toBeUndefined();
+  });
+
   it("runs several generations in one session and stops only the chosen one", () => {
     const registry = new GenerationRegistry();
     const left = registry.begin({ sessionId: "one", parentId: "prompt", label: "Prompt" });

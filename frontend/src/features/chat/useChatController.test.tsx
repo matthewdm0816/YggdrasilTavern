@@ -47,6 +47,37 @@ afterEach(() => {
 });
 
 describe("chat tree mutations", () => {
+  it("applies a branch selection without starting a second preview refresh", async () => {
+    const { client, chat } = controller({ ...tree(), tree_revision: "current" });
+    const selected = tree([message({ id: "alternate" })]);
+    const select = vi.spyOn(api, "selectMessage").mockResolvedValue({
+      session: selected.session, active_path_ids: selected.active_path_ids, tree_revision: "next",
+      selected_children: [], changed_messages: selected.messages, removed_ids: []
+    });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await chat.handleSelectMessage("alternate");
+    expect(select).toHaveBeenCalledWith("one", { message_id: "alternate", tree_revision: "current" });
+    expect(client.getQueryData<SessionTree>(treeQueryKey("one"))?.active_path_ids).toEqual(selected.active_path_ids);
+    expect(invalidate).not.toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["context-preview", "one"] }));
+  });
+
+  it("synchronizes only missing or changed rows after another tab edited the tree", async () => {
+    const root = message({ id: "root", tree_version: "v1", selected_child_id: "deleted" });
+    const deleted = message({ id: "deleted", tree_version: "v2" });
+    const { client, chat } = controller({ ...tree([root, deleted]), tree_revision: "old" });
+    const other = message({ id: "other", parent_id: "root", content: "other tab edit", tree_version: "v3" });
+    const select = vi.spyOn(api, "selectMessage").mockResolvedValueOnce({ needs_versions: true }).mockResolvedValueOnce({
+      session: tree().session, active_path_ids: ["root", "other"], tree_revision: "new",
+      selected_children: [{ id: "root", selected_child_id: "other", updated_at: root.updated_at, tree_version: "v4" }],
+      changed_messages: [other], removed_ids: ["deleted"]
+    });
+    await chat.handleSelectMessage("other");
+    expect(select).toHaveBeenNthCalledWith(2, "one", { message_id: "other", known_versions: { root: "v1", deleted: "v2" } });
+    const latest = client.getQueryData<SessionTree>(treeQueryKey("one"));
+    expect(latest?.messages).toEqual([{ ...root, selected_child_id: "other", tree_version: "v4" }, other]);
+    expect(latest?.tree_revision).toBe("new");
+  });
+
   it("replaces a deleted tree and returns the deleted count without affecting another session", async () => {
     const { client, chat } = controller(tree());
     const other = tree([message({ id: "other-reply", session_id: "two" })], "two");

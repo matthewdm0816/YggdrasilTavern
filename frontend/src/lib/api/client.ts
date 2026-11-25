@@ -9,7 +9,7 @@ import type { components } from "./generated";
 import type {
   APIProfile, AuthLogin, AuthStatus, UserProfile, Character, CharacterSummary,
   ChatSession, ContextPreview, GenerationRun, GlobalPromptConfig, GlobalWorldbookRegexConfig, Message,
-  SessionFolder, SessionTree, MessageDeleteScope, MessageTreeMutation, WorldBook,
+  SessionFolder, SessionTree, BranchSelection, MessageDeleteScope, MessageTreeMutation, WorldBook,
   SillyTavernImportReport, ImportedResource, SavedCredential
 } from "./types";
 export const api = {
@@ -108,16 +108,19 @@ export const api = {
     request<MessageTreeMutation>(`/api/messages/${encodeURIComponent(messageId)}?scope=${scope}`, { method: "DELETE" }),
   pruneEmptyBranches: (sessionId: string) =>
     request<MessageTreeMutation>(`/api/sessions/${encodeURIComponent(sessionId)}/prune-empty-branches`, { method: "POST", body: "{}" }),
-  selectMessage: (messageId: string) =>
-    request<SessionTree>(`/api/messages/${messageId}/select`, { method: "POST", body: "{}" }),
+  selectMessage: (sessionId: string, payload: components["schemas"]["BranchSelectionIn"]) =>
+    request<BranchSelection | components["schemas"]["BranchVersionsRequired"]>(`/api/sessions/${encodeURIComponent(sessionId)}/select`, {
+      method: "POST", body: JSON.stringify(payload)
+    }),
   createSwipe: (messageId: string, payload: SwipeCreateInput) =>
     request<SessionTree>(`/api/messages/${messageId}/swipes`, { method: "POST", body: JSON.stringify(payload) }),
   activeGenerations: () => request<components["schemas"]["ActiveGenerationOut"][]>("/api/generation-runs/active"),
   cancelGeneration: (runId: string) =>
     request<GenerationRun>(`/api/generation-runs/${encodeURIComponent(runId)}/cancel`, { method: "POST", body: "{}" }),
-  contextPreview: (sessionId: string, apiProfileId?: string | null) =>
+  contextPreview: (sessionId: string, apiProfileId?: string | null, signal?: AbortSignal) =>
     request<ContextPreview>(`/api/sessions/${sessionId}/context/preview`, {
       method: "POST",
+      signal,
       body: JSON.stringify({ api_profile_id: apiProfileId || null } satisfies ContextPreviewInput)
     })
 };

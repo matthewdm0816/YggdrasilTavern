@@ -4,7 +4,7 @@ import {
   api, GenerationRequestError, Message, MessageDeleteScope, resumeGeneration, SessionTree, streamGenerate,
   type StreamHandlers
 } from "../../lib/api";
-import { loadTreeSnapshot, reconcileTreeSnapshot, treeQueryKey, upsertTreeMessage } from "./treeCache";
+import { applyBranchSelection, loadTreeSnapshot, reconcileTreeSnapshot, selectCachedBranch, treeQueryKey, upsertTreeMessage } from "./treeCache";
 import { ActiveGeneration, GenerationRegistry, generationExcerpt } from "./GenerationRegistry";
 import {
   isConnectionLoss, MAX_RECONNECT_FAILURES, RECONNECT_AFTER_HIDDEN_MS, reconnectDelay, waitUntilReachable
@@ -135,7 +135,8 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     queryClient.setQueryData<SessionTree | undefined>(treeQueryKey(sessionId), updater);
   }
 
-  async function mutateTree(sessionId: string, request: () => Promise<SessionTree>, allowStreaming = false) {
+  async function mutateTree(sessionId: string, request: () => Promise<SessionTree | Awaited<ReturnType<typeof selectCachedBranch>>>, mode: "select" | "edit" | "exclusive" = "exclusive") {
+    const allowStreaming = mode !== "exclusive";
     const assertIdle = () => {
       const cached = queryClient.getQueryData<SessionTree>(treeQueryKey(sessionId));
       if (!allowStreaming && (pendingSends.current.has(sessionId) || generations.current.isActive(sessionId)
@@ -154,9 +155,15 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
         return request();
       }, (next) => {
         epochs.current.advance(sessionId);
-        reconcileTreeSnapshot(queryClient, next, { authoritative: !allowStreaming });
+        if ("delta" in next) {
+          updateTree(sessionId, (current) => applyBranchSelection(next.base, current, next.delta));
+        } else {
+          reconcileTreeSnapshot(queryClient, next, { authoritative: !allowStreaming });
+        }
       }, !allowStreaming);
-      await queryClient.invalidateQueries({ queryKey: ["context-preview", sessionId] });
+      // Selecting another branch changes the preview query key. Only content edits
+      // need to refresh a preview whose path IDs may still be identical.
+      if (mode !== "select") await queryClient.invalidateQueries({ queryKey: ["context-preview", sessionId] });
     } finally {
       const count = (pendingMutations.current.get(sessionId) || 1) - 1;
       if (count) pendingMutations.current.set(sessionId, count);
@@ -267,6 +274,13 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     onSnapshot: () => void,
     onStarted?: () => void
   ): StreamHandlers {
+    function finishMessage(message: Message) {
+      epochs.current.advance(sessionId);
+      updateTree(sessionId, (current) => upsertTreeMessage(current, message, false));
+      if (cachedTree(sessionId)?.active_path_ids.includes(message.id)) {
+        void queryClient.invalidateQueries({ queryKey: ["context-preview", sessionId] });
+      }
+    }
     return {
       onCreated: (message) => {
         onSnapshot();
@@ -298,14 +312,10 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
         messages: current.messages.map((message) => message.id === messageId ? { ...message, usage } : message)
       } : current),
       onComplete: (message) => {
-        epochs.current.advance(sessionId);
-        updateTree(sessionId, (current) => upsertTreeMessage(current, message, false));
+        finishMessage(message);
         completedCallback.current?.(message);
       },
-      onStopped: (message) => {
-        epochs.current.advance(sessionId);
-        updateTree(sessionId, (current) => upsertTreeMessage(current, message, false));
-      },
+      onStopped: finishMessage,
       onError: (_, detail) => setSessionError(sessionId, detail)
     };
   }
@@ -464,7 +474,7 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
   }
 
   async function handleSelectMessageInSession(sessionId: string, messageId: string) {
-    await mutateTree(sessionId, () => api.selectMessage(messageId), true);
+    await mutateTree(sessionId, () => selectCachedBranch(sessionId, messageId, cachedTree(sessionId)), "select");
   }
 
   async function handleSelectMessage(messageId: string) {
@@ -482,7 +492,7 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
       content,
       thinking_content: thinkingContent,
       status: "complete"
-    }), true);
+    }), "edit");
   }
 
   async function handleUpdateMessage(message: Message, content: string, thinkingContent: string) {
@@ -490,7 +500,7 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     await mutateTree(sessionId, async () => {
       await api.updateMessage(message.id, { content, thinking_content: thinkingContent });
       return api.tree(sessionId);
-    }, true);
+    }, "edit");
   }
 
   async function handleChangeMessageRole(message: Message, role: Message["role"]) {

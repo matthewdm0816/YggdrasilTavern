@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 class ORMModel(BaseModel):
@@ -591,10 +593,50 @@ class MessageOut(MessageBase, ORMModel):
     updated_at: datetime
 
 
+class TreeMessageOut(MessageOut):
+    tree_version: str
+
+
+def tree_revision(versions: Dict[str, str]) -> str:
+    encoded = json.dumps(versions, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 class SessionTreeOut(BaseModel):
     session: SessionOut
-    messages: List[MessageOut]
+    messages: List[TreeMessageOut]
     active_path_ids: List[str]
+
+    @computed_field
+    @property
+    def tree_revision(self) -> str:
+        return tree_revision({msg.id: msg.tree_version for msg in self.messages})
+
+
+class BranchSelectionIn(BaseModel):
+    message_id: str
+    tree_revision: Optional[str] = None
+    known_versions: Optional[Dict[str, str]] = None
+
+
+class BranchVersionsRequired(BaseModel):
+    needs_versions: Literal[True] = True
+
+
+class SelectedChildUpdate(BaseModel):
+    id: str
+    selected_child_id: str
+    updated_at: datetime
+    tree_version: str
+
+
+class BranchSelectionOut(BaseModel):
+    session: SessionOut
+    active_path_ids: List[str]
+    tree_revision: str
+    selected_children: List[SelectedChildUpdate]
+    changed_messages: List[TreeMessageOut]
+    removed_ids: List[str]
 
 
 class MessageTreeMutationOut(SessionTreeOut):

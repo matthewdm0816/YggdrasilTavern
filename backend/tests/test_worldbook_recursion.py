@@ -1,4 +1,5 @@
 from dataclasses import replace
+import re
 
 import pytest
 from sqlalchemy.orm import Session
@@ -32,6 +33,21 @@ def book(name, entries, **kwargs):
 
 def chain():
     return [entry("a", "start", "beta"), entry("b", "beta", "gamma"), entry("c", "gamma", "done")]
+
+
+@pytest.mark.parametrize("case_sensitive", [True, False])
+def test_whole_word_literal_search_agrees_with_unicode_regex(case_sensitive):
+    texts = [
+        "xali ali_ ALI. İ ı ſ K", "Δ σ ς Σ é É ß ẞ", "甲乙 甲 乙 (甲) A甲 a甲 a甲_",
+        "a.a a-a a_b .a? words\nnext", "aaa " * 12 + "aa", "I\u0307 𠀀_𠀀", "",
+    ]
+    keys = ["ali", "I", "S", "K", "ı", "K", "σ", "É", "ß", "甲乙", "甲", "A甲",
+            "(甲)", "a.a", "a-a", "_", ".a?", "words\nnext", "aa", "𠀀", "\u0307"]
+    for content in texts:
+        scan = pb._ScanText(content)
+        for key in keys:
+            reference = re.search(rf"\b{re.escape(key)}\b", content, 0 if case_sensitive else re.I)
+            assert pb._match_key(key, scan, case_sensitive=case_sensitive, whole_words=True) == bool(reference), (key, content)
 
 
 @pytest.mark.parametrize(("limit", "ids"), [(0, ["a", "b", "c"]), (1, ["a"]), (2, ["a", "b"]), (3, ["a", "b", "c"])])

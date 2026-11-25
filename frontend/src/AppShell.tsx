@@ -316,6 +316,8 @@ export default function AppShell() {
       />
       <WorkspaceInspector
         tree={tree}
+        visible={isMobile ? mobilePanel === "right" : rightOpen}
+        activeProfile={profilesQuery.data?.find((profile) => profile.id === (activeProfileId || tree?.session.api_profile_id))}
         selectedSessionId={selectedSessionId}
         activeProfileId={activeProfileId}
         worldbooks={worldbooksQuery.data || []}

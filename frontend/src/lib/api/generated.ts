@@ -728,6 +728,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Select Session Branch */
+        post: operations["select_session_branch_api_sessions__session_id__select_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/messages/{message_id}/select": {
         parameters: {
             query?: never;
@@ -1167,6 +1184,40 @@ export interface components {
         Body_import_worldbook_api_worldbooks_import_post: {
             /** File */
             file: string;
+        };
+        /** BranchSelectionIn */
+        BranchSelectionIn: {
+            /** Message Id */
+            message_id: string;
+            /** Tree Revision */
+            tree_revision?: string | null;
+            /** Known Versions */
+            known_versions?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** BranchSelectionOut */
+        BranchSelectionOut: {
+            session: components["schemas"]["SessionOut"];
+            /** Active Path Ids */
+            active_path_ids: string[];
+            /** Tree Revision */
+            tree_revision: string;
+            /** Selected Children */
+            selected_children: components["schemas"]["SelectedChildUpdate"][];
+            /** Changed Messages */
+            changed_messages: components["schemas"]["TreeMessageOut"][];
+            /** Removed Ids */
+            removed_ids: string[];
+        };
+        /** BranchVersionsRequired */
+        BranchVersionsRequired: {
+            /**
+             * Needs Versions
+             * @default true
+             * @constant
+             */
+            needs_versions: true;
         };
         /** CharacterCreate */
         CharacterCreate: {
@@ -1862,11 +1913,13 @@ export interface components {
         MessageTreeMutationOut: {
             session: components["schemas"]["SessionOut"];
             /** Messages */
-            messages: components["schemas"]["MessageOut"][];
+            messages: components["schemas"]["TreeMessageOut"][];
             /** Active Path Ids */
             active_path_ids: string[];
             /** Deleted Count */
             deleted_count: number;
+            /** Tree Revision */
+            readonly tree_revision: string;
         };
         /** MessageUpdate */
         MessageUpdate: {
@@ -2062,6 +2115,20 @@ export interface components {
             /** Secret Type */
             secret_type: string;
         };
+        /** SelectedChildUpdate */
+        SelectedChildUpdate: {
+            /** Id */
+            id: string;
+            /** Selected Child Id */
+            selected_child_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Tree Version */
+            tree_version: string;
+        };
         /** SessionCreate */
         SessionCreate: {
             /**
@@ -2189,9 +2256,11 @@ export interface components {
         SessionTreeOut: {
             session: components["schemas"]["SessionOut"];
             /** Messages */
-            messages: components["schemas"]["MessageOut"][];
+            messages: components["schemas"]["TreeMessageOut"][];
             /** Active Path Ids */
             active_path_ids: string[];
+            /** Tree Revision */
+            readonly tree_revision: string;
         };
         /** SessionUpdate */
         SessionUpdate: {
@@ -2298,6 +2367,79 @@ export interface components {
              * @default complete
              */
             status: string;
+        };
+        /** TreeMessageOut */
+        TreeMessageOut: {
+            /** Role */
+            role: string;
+            /**
+             * Speaker
+             * @default
+             */
+            speaker: string;
+            /**
+             * Content
+             * @default
+             */
+            content: string;
+            /**
+             * Thinking Content
+             * @default
+             */
+            thinking_content: string;
+            /**
+             * Status
+             * @default complete
+             */
+            status: string;
+            /**
+             * Token Count
+             * @default 0
+             */
+            token_count: number;
+            /**
+             * Thinking Token Count
+             * @default 0
+             */
+            thinking_token_count: number;
+            /**
+             * Cached Tokens
+             * @default 0
+             */
+            cached_tokens: number;
+            /** Provider Metadata */
+            provider_metadata?: {
+                [key: string]: unknown;
+            };
+            /** Usage */
+            usage?: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Selected Child Id */
+            selected_child_id?: string | null;
+            /** Sort Order */
+            sort_order: number;
+            generation_run?: components["schemas"]["GenerationRunSummaryOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Tree Version */
+            tree_version: string;
         };
         /** TtsGenerateRequest */
         TtsGenerateRequest: {
@@ -4534,6 +4676,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageTreeMutationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    select_session_branch_api_sessions__session_id__select_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchSelectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchSelectionOut"] | components["schemas"]["BranchVersionsRequired"];
                 };
             };
             /** @description Validation Error */

@@ -244,12 +244,19 @@ export type Message = Omit<WireMessage, "role" | "provider_metadata" | "usage" |
   provider_metadata: Record<string, unknown>;
   usage: Record<string, unknown>;
   generation_run?: components["schemas"]["GenerationRunSummaryOut"] | null;
+  tree_version?: string;
 };
 
 type WireSessionTree = components["schemas"]["SessionTreeOut"];
-export type SessionTree = Omit<WireSessionTree, "session" | "messages"> & {
+export type SessionTree = Omit<WireSessionTree, "session" | "messages" | "tree_revision"> & {
   session: ChatSession;
   messages: Message[];
+  tree_revision?: string;
+};
+
+export type BranchSelection = Omit<components["schemas"]["BranchSelectionOut"], "session" | "changed_messages"> & {
+  session: ChatSession;
+  changed_messages: Message[];
 };
 
 export type MessageDeleteScope = "swipe" | "layer";

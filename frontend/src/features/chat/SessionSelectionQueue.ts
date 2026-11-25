@@ -1,17 +1,15 @@
-import { SessionTree } from "../../lib/api";
-
 export class SessionSelectionQueue {
   private readonly revisions = new Map<string, number>();
   private readonly queues = new Map<string, Promise<void>>();
 
-  async run(sessionId: string, request: () => Promise<SessionTree>, apply: (tree: SessionTree) => void, applyIntermediate = false): Promise<void> {
+  async run<T extends { session: { id: string } }>(sessionId: string, request: () => Promise<T>, apply: (tree: T) => void, applyIntermediate = false): Promise<void> {
     const revision = (this.revisions.get(sessionId) || 0) + 1;
     this.revisions.set(sessionId, revision);
     const previous = this.queues.get(sessionId) || Promise.resolve();
     const pending = previous.then(request);
     const tail = pending.then(() => undefined, () => undefined);
     this.queues.set(sessionId, tail);
-    let next: SessionTree;
+    let next: T;
     try {
       next = await pending;
     } finally {

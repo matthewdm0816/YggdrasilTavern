@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CloudDownload, CopyPlus, Eye, EyeOff, LoaderCircle, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api, APIProfile, ProviderType, RemoteModelInfo } from "../lib/api";
 import { sortByName } from "../lib/order";
@@ -158,6 +159,7 @@ export function ModelSettingsDialog({
   onProgressChange,
   onProfileUpdated
 }: Props) {
+  const queryClient = useQueryClient();
   const [profile, setProfile] = useState(defaultProfile);
   const [defaultParamsJson, setDefaultParamsJson] = useState(() => JSON.stringify(defaultProfile.default_params, null, 2));
   const [defaultParamsError, setDefaultParamsError] = useState<string | null>(null);
@@ -205,7 +207,7 @@ export function ModelSettingsDialog({
   useEffect(() => {
     if (!activeProfile || !needsModelDiscovery(activeProfile) || attemptedProfiles.current.has(activeConnectionKey)) return;
     attemptedProfiles.current.add(activeConnectionKey);
-    void refreshProfileModels(activeProfile.id);
+    void refreshProfileModels(activeProfile);
   }, [activeConnectionKey]);
 
   useEffect(() => {
@@ -379,9 +381,9 @@ export function ModelSettingsDialog({
       attemptedProfiles.current.add(connectionKey);
       setProfileNotice(`已保存连接配置“${profile.name.trim()}”。`);
       resetProfileEditor();
-      await onRefresh();
+      if (!onProfileUpdated) await onRefresh();
       if (createdProfileId) onActiveProfileChange(createdProfileId);
-      void refreshProfileModels(savedProfile.id, connectionKey);
+      if (needsModelDiscovery(savedProfile)) void refreshProfileModels(savedProfile);
     } catch (exc) {
       reportProfileError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -424,12 +426,11 @@ export function ModelSettingsDialog({
     }
   }
 
-  async function refreshProfileModels(profileId: string, connectionKeyOverride?: string) {
-    const item = profiles.find((entry) => entry.id === profileId);
-    const connectionKey = connectionKeyOverride || (item ? profileConnectionKey(item) : profileId);
-    setRefreshingProfileId(profileId);
+  async function refreshProfileModels(profile: APIProfile) {
+    const connectionKey = profileConnectionKey(profile);
+    setRefreshingProfileId(profile.id);
     try {
-      const response = await api.refreshProfileModels(profileId);
+      const response = await api.refreshProfileModels(profile.id);
       setModelNotices((current) => ({
         ...current,
         [connectionKey]: response.available
@@ -437,7 +438,11 @@ export function ModelSettingsDialog({
           : response.message || "无法获取模型列表；仍可手动填写模型名称。"
       }));
       if (response.available) {
-        await onRefresh();
+        queryClient.setQueryData<APIProfile[]>(["profiles"], (current) => current?.map((item) =>
+          profileConnectionKey(item) === connectionKey
+            ? { ...item, model_catalog: response.models, models_refreshed_at: response.refreshed_at }
+            : item
+        ));
       }
     } catch (exc) {
       console.error("无法刷新模型列表。", exc);
@@ -460,7 +465,7 @@ export function ModelSettingsDialog({
       const saved = await api.updateProfile(profileId, { model });
       onProfileUpdated?.(saved);
       setProfileNotice(`已切换到 ${model}。`);
-      await onRefresh();
+      if (!onProfileUpdated) await onRefresh();
     } catch (exc) {
       reportProfileError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -508,7 +513,7 @@ export function ModelSettingsDialog({
             {activeProfile && (
               <>
                 <button className="icon-button" type="button" disabled={busy || refreshingProfileId !== null} title={`编辑 ${activeProfile.name}`} aria-label={`编辑 ${activeProfile.name}`} onClick={() => editProfile(activeProfile)}><Pencil size={15} /></button>
-                <button className="icon-button" type="button" disabled={busy || refreshingProfileId !== null} title="从远端刷新模型列表" aria-label={`刷新 ${activeProfile.name} 的模型列表`} onClick={() => refreshProfileModels(activeProfile.id)}>{refreshingProfileId === activeProfile.id && !switchingModel ? <LoaderCircle size={15} className="model-loading-spinner" aria-hidden="true" /> : <CloudDownload size={15} />}</button>
+                <button className="icon-button" type="button" disabled={busy || refreshingProfileId !== null} title="从远端刷新模型列表" aria-label={`刷新 ${activeProfile.name} 的模型列表`} onClick={() => refreshProfileModels(activeProfile)}>{refreshingProfileId === activeProfile.id && !switchingModel ? <LoaderCircle size={15} className="model-loading-spinner" aria-hidden="true" /> : <CloudDownload size={15} />}</button>
                 <button className="icon-button" type="button" disabled={busy || refreshingProfileId !== null} title={`复制 API 配置：${activeProfile.name}`} aria-label={`复制 API 配置：${activeProfile.name}`} onClick={() => void copyProfile(activeProfile)}><CopyPlus size={15} /></button>
                 <button className="icon-button danger-button" type="button" disabled={busy || refreshingProfileId !== null} title={`删除 ${activeProfile.name}`} aria-label={`删除 ${activeProfile.name}`} onClick={() => deleteProfile(activeProfile)}><Trash2 size={15} /></button>
               </>

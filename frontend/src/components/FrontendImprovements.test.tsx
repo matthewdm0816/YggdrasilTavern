@@ -527,7 +527,8 @@ describe("Stream abort propagation, background error surfacing, and GenerationSt
 
     const ok = await chat.handleGenerate({ sessionId: "sess-bg" });
     expect(ok).toBe(false);
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining("上游配额耗尽"));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("上游配额耗尽"), "sess-bg");
   });
 
   it("resolves resolveOnStart immediately upon message_created while keeping the stream running, and returns false on pre-create failure", async () => {

@@ -38,10 +38,12 @@ import type { ActiveGeneration } from "../features/chat/GenerationRegistry";
 import { pathEndGeneration, pathEndId, type UnreadGeneration } from "../features/chat/useChatController";
 import { RegexMessage } from "./RegexMessage";
 import { ActionMenu } from "./ActionMenu";
+import { createNotificationStore, NotificationCenter, type NotificationStore } from "./NotificationCenter";
 import { MessageUsage } from "./MessageUsage";
 import "../styles/chat-message-actions.css";
 
 type Props = {
+  notifications?: NotificationStore;
   tree?: SessionTree;
   activeSession?: ChatSession;
   characters: CharacterSummary[];
@@ -213,6 +215,7 @@ export function handleMessageEditKeyDown(
 }
 
 export function ChatWorkspace({
+  notifications,
   tree,
   activeSession,
   characters,
@@ -251,10 +254,9 @@ export function ChatWorkspace({
   const setDraft = useAppStore((state) => state.setDraft);
   const edit = useAppStore((state) => sessionId ? state.edits[sessionId] : undefined);
   const setEdit = useAppStore((state) => state.setEdit);
-  const [interactionErrors, setInteractionErrors] = useState<Record<string, string | null>>({});
-  const interactionError = interactionErrors[sessionId] || null;
-  function setInteractionError(detail: string | null) {
-    setInteractionErrors((current) => ({ ...current, [sessionId]: detail }));
+  const [notices] = useState(() => notifications ?? createNotificationStore());
+  function reportInteractionError(detail: string) {
+    notices.notify(detail, "error", activeSession?.title ?? tree?.session.title);
   }
   const pendingSubmissions = useRef(new Set<string>());
   const pendingEdits = useRef(new Set<string>());
@@ -263,9 +265,7 @@ export function ChatWorkspace({
   const [quickCreatingId, setQuickCreatingId] = useState<string | null>(null);
   const pendingTreeActions = useRef(new Set<string>());
   const [treeActionLabels, setTreeActionLabels] = useState<Record<string, string | null>>({});
-  const [treeActionResults, setTreeActionResults] = useState<Record<string, string | null>>({});
   const treeActionLabel = treeActionLabels[sessionId];
-  const treeActionResult = treeActionResults[sessionId];
   const submitting = Boolean(submittingSessions[sessionId]);
   const savingEdit = Boolean(savingEditSessions[sessionId]);
   // Editing and new replies stay available while other replies stream; only streaming messages are locked.
@@ -321,7 +321,6 @@ export function ChatWorkspace({
     if (!sessionId || !tree || editBusy || pathEndBusy || !canGenerate || pendingSubmissions.current.has(sessionId)) return;
     pendingSubmissions.current.add(sessionId);
     setSubmittingSessions((current) => ({ ...current, [sessionId]: true }));
-    setInteractionError(null);
     setDraft(sessionId, "");
     try {
       await onSend(content);
@@ -330,7 +329,7 @@ export function ChatWorkspace({
       const existingDraft = useAppStore.getState().drafts[sessionId];
       if (!existingDraft) setDraft(sessionId, content);
       const detail = cause instanceof Error ? cause.message : String(cause);
-      setInteractionError(existingDraft ? "发送失败：" + detail + "。当前草稿已保留；未发送的内容：" + content : detail);
+      reportInteractionError(existingDraft ? "发送失败：" + detail + "。当前草稿已保留；未发送的内容：" + content : detail);
     } finally {
       pendingSubmissions.current.delete(sessionId);
       setSubmittingSessions((current) => ({ ...current, [sessionId]: false }));
@@ -352,7 +351,6 @@ export function ChatWorkspace({
   async function quickStartWithCharacter(target: CharacterSummary) {
     if (!onQuickCreateSession || quickCreatingId) return;
     setQuickCreatingId(target.id);
-    setInteractionError(null);
     try {
       await onQuickCreateSession({
         title: target.name,
@@ -360,7 +358,7 @@ export function ChatWorkspace({
         preset: { auto_greeting: true }
       });
     } catch (cause) {
-      setInteractionError("创建会话失败：" + (cause instanceof Error ? cause.message : String(cause)));
+      reportInteractionError("创建会话失败：" + (cause instanceof Error ? cause.message : String(cause)));
     } finally {
       setQuickCreatingId(null);
     }
@@ -395,9 +393,8 @@ export function ChatWorkspace({
         await onUpdateMessage(message, submitted.value, submitted.thinkingValue);
       }
       if (useAppStore.getState().edits[sessionId] === submitted) setEdit(sessionId, undefined);
-      setInteractionError(null);
     } catch (cause) {
-      setInteractionError((asNewSwipe ? "保存新分支失败：" : "消息修改失败：") + (cause instanceof Error ? cause.message : String(cause)));
+      reportInteractionError((asNewSwipe ? "保存新分支失败：" : "消息修改失败：") + (cause instanceof Error ? cause.message : String(cause)));
     } finally {
       pendingEdits.current.delete(sessionId);
       setSavingEditSessions((current) => ({ ...current, [sessionId]: false }));
@@ -418,14 +415,13 @@ export function ChatWorkspace({
   async function selectMessageAndReveal(messageId: string) {
     pendingRevealRef.current = messageId;
     shouldFollowRef.current = false;
-    setInteractionError(null);
     try {
       await onSelectMessage(messageId);
       requestAnimationFrame(() => revealMessage(messageId));
     } catch (cause) {
       pendingRevealRef.current = null;
       const detail = cause instanceof Error ? cause.message : String(cause);
-      setInteractionError(`无法切换到所选消息：${detail}`);
+      reportInteractionError(`无法切换到所选消息：${detail}`);
       throw cause;
     }
   }
@@ -440,18 +436,16 @@ export function ChatWorkspace({
     try {
       if (!navigator.clipboard?.writeText) throw new Error("浏览器未提供剪贴板访问，请在 HTTPS 或本机地址下使用复制功能。");
       await navigator.clipboard.writeText(displayMessageText(message.content, macroContext));
-      setInteractionError(null);
     } catch (cause) {
-      setInteractionError("复制消息失败：" + (cause instanceof Error ? cause.message : String(cause)));
+      reportInteractionError("复制消息失败：" + (cause instanceof Error ? cause.message : String(cause)));
     }
   }
 
   async function duplicateMessage(message: Message) {
     try {
       await onCreateSwipe(message);
-      setInteractionError(null);
     } catch (cause) {
-      setInteractionError("创建分支失败：" + (cause instanceof Error ? cause.message : String(cause)));
+      reportInteractionError("创建分支失败：" + (cause instanceof Error ? cause.message : String(cause)));
     }
   }
 
@@ -459,13 +453,11 @@ export function ChatWorkspace({
     if (!sessionId || messageActionsBusy || pendingTreeActions.current.has(sessionId)) return;
     pendingTreeActions.current.add(sessionId);
     setTreeActionLabels((current) => ({ ...current, [sessionId]: label }));
-    setTreeActionResults((current) => ({ ...current, [sessionId]: null }));
-    setInteractionError(null);
     try {
       const result = await action();
-      setTreeActionResults((current) => ({ ...current, [sessionId]: result }));
+      notices.notify(result, "success", activeSession?.title ?? tree?.session.title);
     } catch (cause) {
-      setInteractionError(`${label}失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      reportInteractionError(`${label}失败：${cause instanceof Error ? cause.message : String(cause)}`);
     } finally {
       pendingTreeActions.current.delete(sessionId);
       setTreeActionLabels((current) => ({ ...current, [sessionId]: null }));
@@ -528,6 +520,7 @@ export function ChatWorkspace({
           <ActionMenu label="会话操作">
             <button type="button" data-close-menu disabled={!tree?.messages.length || messageActionsBusy} onClick={pruneEmptyBranches}><Trash2 size={16} />一键清理空白分支</button>
           </ActionMenu>
+          <NotificationCenter store={notices} />
         </div>
       </header>
 
@@ -537,7 +530,7 @@ export function ChatWorkspace({
             <span /><span /><span />
           </div>
         )}
-        {loadError && <div className="inline-error" role="alert">会话树加载失败：{loadError}</div>}
+        {loadError && <details className="inline-error"><summary>会话加载失败</summary>{loadError}</details>}
         {!loading && !loadError && !tree && (
           <div className="empty-state">
             <GitBranch size={32} />
@@ -625,7 +618,7 @@ export function ChatWorkspace({
                 ) : message.content ? (
                   <RegexMessage content={message.content} role={message.role} rules={regexRules} showAllReplacements={Boolean(previewReplacements[message.id])} />
                 ) : message.status === "streaming" ? <p className="message-content">…</p> : null}
-                {message.error && <p className="message-error">{messageErrorText(message.error)}</p>}
+                {message.error && <details className="message-error"><summary>查看错误详情</summary>{messageErrorText(message.error)}</details>}
                 <footer className="message-footer">
                   {message.role === "assistant" && <MessageUsage
                     note={tokenDisplay.outputEstimated ? "根据已保存的正文和思考内容估算用量" : "模型服务返回的用量"}>
@@ -667,12 +660,13 @@ export function ChatWorkspace({
 
       <div className="composer-area">
         {ttsControls && <div className="tts-composer-controls">{ttsControls}</div>}
-        {(treeActionLabel || mutating || treeActionResult) && <div className="chat-operation-status" role="status" aria-live="polite">
-          {treeActionLabel || mutating ? <><LoaderCircle size={16} className="chat-operation-spinner" /><span>{treeActionLabel ? `${treeActionLabel}中…` : "正在更新会话…"}</span></> : <span>{treeActionResult}</span>}
-          {!treeActionLabel && !mutating && <button className="icon-button" type="button" aria-label="关闭操作结果" onClick={() => setTreeActionResults((current) => ({ ...current, [sessionId]: null }))}><X size={14} /></button>}
+        {(treeActionLabel || mutating) && <div className="chat-operation-status" role="status" aria-live="polite">
+          <LoaderCircle size={16} className="chat-operation-spinner" /><span>{treeActionLabel ? `${treeActionLabel}中…` : "正在更新会话…"}</span>
         </div>}
-        {!!invalidRegexRules.length && <div className="composer-error regex-errors" role="alert"><strong>Regex 规则有误，相关规则已跳过：</strong>{invalidRegexRules.map((rule) => <div key={rule.id}>{rule.name || rule.id}：{validateRegex(rule)}</div>)}</div>}
-        {(interactionError || loadError) && <div className="composer-error" role="alert">{interactionError || loadError}</div>}
+        {!!invalidRegexRules.length && <div className="composer-error regex-errors" role="alert"><details>
+          <summary>{invalidRegexRules.length} 条 Regex 规则有误，已跳过</summary>
+          {invalidRegexRules.map((rule) => <div key={rule.id}>{rule.name || rule.id}：{validateRegex(rule)}</div>)}
+        </details></div>}
         <div className="composer-tools">
           {modelPicker}
           <button className="secondary-button continue-generation" type="button" title="从当前路径继续生成回复" disabled={!tree || editBusy || pathEndBusy || !canGenerate} onClick={onGenerate}><Sparkles size={15} /><span>继续</span></button>

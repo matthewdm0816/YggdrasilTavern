@@ -187,7 +187,7 @@ export function WorkspaceInspector({
           {currentTree && !nearbyGroups.length && <p className="muted">当前路径暂无分支。</p>}
           {allNearbyGroups.length > nearbyGroups.length && <p className="section-help">已显示最近 {nearbyGroups.length} 处分支；更早的分支可在完整聊天树中查看。</p>}
           {branchFeedback?.selecting && <p className="save-feedback" role="status">正在切换分支…</p>}
-          {branchFeedback?.error && <p className="field-error" role="alert">{branchFeedback.error}</p>}
+          {branchFeedback?.error && !onError && <p className="field-error" role="alert">{branchFeedback.error}</p>}
           {onOpenTree && <button type="button" className="secondary-button full-button" disabled={!currentTree} onClick={onOpenTree}><Network size={15} />打开完整聊天树</button>}
         </CollapsibleSection>
       )}

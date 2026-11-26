@@ -18,7 +18,7 @@ type ChatControllerOptions = {
   /** Most generations this page may run at once, across all sessions. */
   generationLimit: number;
   onMessageCompleted?: (message: Message) => void;
-  onError?: (message: string) => void;
+  onError?: (message: string, sessionId: string) => void;
 };
 
 type GenerateOptions = {
@@ -69,7 +69,6 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
   completedCallback.current = onMessageCompleted;
   const errorCallback = useRef(onError);
   errorCallback.current = onError;
-  const [errorsBySession, setErrorsBySession] = useState<Record<string, string | null>>({});
   const [mutatingBySession, setMutatingBySession] = useState<Record<string, boolean>>({});
   const [activeGenerations, setActiveGenerations] = useState<ActiveGeneration[]>([]);
   const [unreadGenerations, setUnreadGenerations] = useState<UnreadGeneration[]>([]);
@@ -108,8 +107,9 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     });
   }, [selectedSessionId, treeQuery.data]);
 
-  function setSessionError(sessionId: string, detail: string | null) {
-    setErrorsBySession((current) => ({ ...current, [sessionId]: detail }));
+  function setSessionError(sessionId: string, detail: string) {
+    if (errorCallback.current) errorCallback.current(detail, sessionId);
+    else console.error(detail);
   }
 
   function publishGenerations() {
@@ -199,7 +199,6 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
       return;
     }
     pendingSends.current.add(sessionId);
-    setSessionError(sessionId, null);
     try {
       epochs.current.advance(sessionId);
       const prompt = await api.appendMessage(sessionId, {
@@ -244,7 +243,6 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
       label: generationExcerpt(tree?.messages.find((message) => message.id === parentId)?.content)
     });
     publishGenerations();
-    setSessionError(sessionId, null);
     const open: OpenGenerationStream = (handlers, signal) => streamGenerate(sessionId, {
       regenerate_message_id: regenerateMessageId || null,
       parent_message_id: regenerateMessageId ? null : parentId,
@@ -315,8 +313,7 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
         finishMessage(message);
         completedCallback.current?.(message);
       },
-      onStopped: finishMessage,
-      onError: (_, detail) => setSessionError(sessionId, detail)
+      onStopped: finishMessage
     };
   }
 
@@ -384,11 +381,6 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     } catch (cause) {
       const detail = errorDetail(cause);
       setSessionError(sessionId, detail);
-      const registry = generations.current;
-      // Surface background failures that never created an unread reply node.
-      if (!registry.isClosed(key) && !registry.info(key)?.messageId && selectedSessionRef.current !== sessionId) {
-        errorCallback.current?.(detail);
-      }
     } finally {
       const registry = generations.current;
       const messageId = registry.info(key)?.messageId;
@@ -541,8 +533,6 @@ export function useChatController({ selectedSessionId, activeProfileId, generati
     unreadGenerations,
     dismissUnread,
     mutating: Boolean(selectedSessionId && mutatingBySession[selectedSessionId]),
-    error: selectedSessionId ? errorsBySession[selectedSessionId] : null,
-    clearError: () => selectedSessionId && setSessionError(selectedSessionId, null),
     reloadTree,
     handleSend,
     handleGenerate,

@@ -12,6 +12,7 @@ export function MessageMacroProvider({ session, tree, children }: { session?: Ch
   const character = useQuery({
     queryKey: ["character", characterId], queryFn: () => api.character(characterId!),
     enabled: Boolean(characterId && needed), staleTime: Infinity, refetchOnWindowFocus: false, retry: false,
+    meta: { notificationLabel: "角色资料读取失败，宏暂时显示原文" },
   });
   // Match Python's str(preset.get("user_name") or "User") for valid stored names.
   const userName = String(session?.preset?.user_name || "User");
@@ -21,9 +22,5 @@ export function MessageMacroProvider({ session, tree, children }: { session?: Ch
   }), [character.data, character.isSuccess, characterId, needed, userName]);
   return <MessageMacroContext.Provider value={value}>
     {children}
-    {needed && character.isError && <div className="toast" role="alert">
-      <span>角色资料读取失败，宏暂时显示原文：{character.error instanceof Error ? character.error.message : String(character.error)}</span>
-      <button type="button" className="secondary-button" onClick={() => void character.refetch()}>重试</button>
-    </div>}
   </MessageMacroContext.Provider>;
 }

@@ -6,6 +6,7 @@ import { setStorageUser } from "../lib/userStorage";
 import { useAppStore } from "../state/useAppStore";
 import { applyFontSizeSettings } from "./DisplaySettings";
 import { applyAccountTheme } from "../features/theme/useTheme";
+import { ThemeErrorNotice } from "../features/theme/ThemeErrorNotice";
 
 const ACCOUNT_CHANGED_KEY = "yggdrasil-tavern.account-changed";
 
@@ -154,6 +155,7 @@ export function AuthGate({ children }: Props) {
 
   return (
     <main className="auth-gate" aria-busy={phase === "checking" || submitting}>
+      <ThemeErrorNotice />
       <section className="auth-card" aria-labelledby="auth-title">
         <header className="auth-brand">
           <span className="auth-brand-icon" aria-hidden="true">

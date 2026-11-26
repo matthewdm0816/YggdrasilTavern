@@ -1,9 +1,8 @@
 import { TextPreviewCompactContext } from "./components/TextPreviewSpan";
 import { MessageMacroProvider } from "./components/MessageMacroProvider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import type { NotificationStore } from "./components/NotificationCenter";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, X } from "lucide-react";
 import { api, APIProfile, ChatSession, RegexRule, SessionTree } from "./lib/api";
 import { useAppStore } from "./state/useAppStore";
 import { useChatController } from "./features/chat/useChatController";
@@ -52,11 +51,11 @@ function loadActiveProfileId(): string {
   }
 }
 
-export default function AppShell() {
+export default function AppShell({ notifications }: { notifications: NotificationStore }) {
   const queryClient = useQueryClient();
   const selectedSessionId = useAppStore((state) => state.selectedSessionId);
   const setSelectedSessionId = useAppStore((state) => state.setSelectedSessionId);
-  const [error, setError] = useState<string | null>(null);
+  const reportError = notifications.notify;
   const [showArchived, setShowArchived] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -85,12 +84,18 @@ export default function AppShell() {
     queryFn: () => api.sessions(showArchived ? { archived: true } : undefined)
   });
   const tts = useTtsPlayback(selectedSessionId);
+  useEffect(() => {
+    if (tts.error) {
+      reportError(tts.error, "error", "语音朗读");
+      tts.clearError();
+    }
+  }, [tts.error, tts.clearError, reportError]);
   const [generationLimit, setGenerationLimit] = useState(loadGenerationLimit);
   const chat = useChatController({
     selectedSessionId,
     activeProfileId,
     generationLimit,
-    onError: setError,
+    onError: (message, sessionId) => reportError(message, "error", queryClient.getQueryData<SessionTree>(["tree", sessionId])?.session.title),
     onMessageCompleted: (message) => {
       const latest = queryClient.getQueryData<SessionTree>(["tree", message.session_id]);
       if (latest?.active_path_ids.includes(message.id)) tts.onGenerated(message);
@@ -122,7 +127,7 @@ export default function AppShell() {
       saveGenerationLimit(limit);
     } catch (cause) {
       console.error("Unable to persist the generation limit to localStorage.", cause);
-      setError("同时生成上限已生效，但无法保存到浏览器；刷新后会恢复默认值。");
+      reportError("同时生成上限已生效，但无法保存到浏览器；刷新后会恢复默认值。");
     }
   };
   // Replies in other sessions: select the reply there first, then switch to that session.
@@ -132,7 +137,7 @@ export default function AppShell() {
       setMobilePanel(null);
     }, (cause) => {
       chat.dismissUnread(messageId);
-      setError(`无法打开这条回复：${cause instanceof Error ? cause.message : String(cause)}`);
+      reportError(`无法打开这条回复：${cause instanceof Error ? cause.message : String(cause)}`);
     });
   };
 
@@ -196,25 +201,24 @@ export default function AppShell() {
 
   const createSession = useMutation({
     mutationFn: api.createSession,
-    onMutate: () => setError(null),
     onSuccess: async (session: ChatSession) => {
       queryClient.setQueryData<ChatSession[]>(["sessions", showArchived], (current) => current ? [session, ...current] : [session]);
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       setSelectedSessionId(session.id);
       setMobilePanel(null);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause))
+    onError: (cause) => reportError(cause instanceof Error ? cause.message : String(cause))
   });
 
   const activeSession = useMemo(
     () => tree?.session || sessionsQuery.data?.find((session) => session.id === selectedSessionId),
     [sessionsQuery.data, selectedSessionId, tree]
   );
-  const queryError = chat.treeQuery.error || sessionsQuery.error || profilesQuery.error || charactersQuery.error || worldbooksQuery.error || worldbookRegexQuery.error;
-  const displayedError = error || chat.error || (queryError instanceof Error ? queryError.message : queryError ? String(queryError) : null);
-  // A failed query keeps its error until it refetches, so remember which message the user closed.
-  const [dismissedError, setDismissedError] = useState<string | null>(null);
-  useEffect(() => { if (!displayedError) setDismissedError(null); }, [displayedError]);
+  const lastThemeError = useRef<string | null>(null);
+  useEffect(() => {
+    if (theme.error && theme.error !== lastThemeError.current) reportError(theme.error, "error", "主题配置", theme.reloadThemes);
+    lastThemeError.current = theme.error;
+  }, [theme.error, theme.reloadThemes, reportError]);
   const shellClass = [
     "app-shell",
     mobilePanel ? "mobile-panel-" + mobilePanel : "",
@@ -267,7 +271,7 @@ export default function AppShell() {
         }}
         onToggleArchived={() => setShowArchived(!showArchived)}
         onCloseMobile={() => { setMobilePanel(null); if (!isMobile) setLeftCollapsed(true); }}
-        onError={setError}
+        onError={reportError}
         appearanceControls={<>
           <label className="form-field"><span>皮肤</span><select aria-label="皮肤" value={theme.themeId} onChange={(event) => theme.setThemeId(event.target.value)}>{theme.themes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
           <label className="form-field"><span>明暗模式</span><select aria-label="明暗模式" value={theme.mode} onChange={(event) => theme.setMode(event.target.value as "light" | "dark" | "system")}><option value="system">跟随系统</option><option value="light">亮色</option><option value="dark">暗色</option></select></label>
@@ -275,6 +279,7 @@ export default function AppShell() {
         </>}
       />
       <ChatWorkspace
+        notifications={notifications}
         tree={tree}
         activeSession={activeSession}
         characters={charactersQuery.data || []}
@@ -311,7 +316,7 @@ export default function AppShell() {
         regexRules={worldbookRegexQuery.data?.regex_rules ?? NO_REGEX_RULES}
         modelPicker={<ModelPicker profiles={profilesQuery.data || []} activeProfileId={activeProfileId} onActiveProfileChange={setActiveProfileId}
           loadingMessage={modelSettingsProgress || (profilesQuery.isFetching ? "正在读取连接配置…" : null)}
-          onOpenSettings={openSettings} disabled={profilesQuery.isFetching} onError={setError} onBusyChange={setPickerBusy} onProfileUpdated={profileUpdated}
+          onOpenSettings={openSettings} disabled={profilesQuery.isFetching} onError={reportError} onBusyChange={setPickerBusy} onProfileUpdated={profileUpdated}
           onChanged={async () => { await queryClient.invalidateQueries({ queryKey: ["profiles"] }, { throwOnError: true }); }} />}
       />
       <WorkspaceInspector
@@ -324,21 +329,11 @@ export default function AppShell() {
         onOpenTree={openTree}
         onSelectMessage={chat.handleSelectMessage}
         onCloseMobile={closeInspector}
-        onError={setError}
+        onError={reportError}
       />
       <TtsSettingsDialog open={ttsSettingsOpen} onClose={() => setTtsSettingsOpen(false)} />
       {ttsPreviewMessage && <TtsMessageDialog message={ttsPreviewMessage} settings={tts.settingsQuery.data} playback={tts}
         onClose={() => setTtsPreviewId(null)} onSettings={openTtsSettings} />}
-      {displayedError && displayedError !== dismissedError && (() => {
-        const toast = (
-          <div className="toast" role="alert">
-            <AlertCircle size={16} />
-            <span>{displayedError}</span>
-            <button className="icon-button" type="button" aria-label="关闭错误" onClick={() => { setDismissedError(displayedError); setError(null); chat.clearError(); }}><X size={15} /></button>
-          </div>
-        );
-        return typeof document !== "undefined" ? createPortal(toast, document.body) : toast;
-      })()}
     </main></TextPreviewCompactContext.Provider></MessageMacroProvider>
   );
 }

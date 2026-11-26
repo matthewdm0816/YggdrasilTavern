@@ -116,7 +116,7 @@ export function ModelPicker({ profiles, activeProfileId, onActiveProfileChange, 
         </label>
         <button className="icon-button composer-model-settings" type="button" title="模型与连接设置" aria-label="打开模型与连接设置" disabled={busy} onClick={onOpenSettings}><Settings size={16} /></button>
       </div>
-      {error && <p className="field-error composer-model-error" role="alert">{error}</p>}
+      {error && !onError && <p className="field-error composer-model-error" role="alert">{error}</p>}
     </div>
   );
 }

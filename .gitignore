@@ -35,3 +35,6 @@ output/playwright/
 
 .env.*
 !.env.example
+
+.dsh-progress/*
+.dsh-ops-*

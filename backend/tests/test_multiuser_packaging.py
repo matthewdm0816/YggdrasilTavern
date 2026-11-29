@@ -31,6 +31,9 @@ def test_package_includes_independent_databases_and_registry(tmp_path, monkeypat
         path.write_text("test-only fixture", encoding="utf-8")
     for name in ("backend/app", "backend/alembic", "deploy/oc"):
         (root / name).mkdir(parents=True, exist_ok=True)
+    for name in ("Caddyfile", "yggdrasil-gateway.service", "yggdrasil-tavern.service", "sillytavern-upstream.service"):
+        (root / "deploy/oc" / name).write_text("public template")
+    (root / "deploy/oc/gateway.env").write_text("test-only private deployment settings")
     source = Path(__file__).resolve().parents[2] / "scripts/package-oc-deployment.py"
     spec = importlib.util.spec_from_file_location("test_deployment_packager", source)
     module = importlib.util.module_from_spec(spec)
@@ -40,6 +43,8 @@ def test_package_includes_independent_databases_and_registry(tmp_path, monkeypat
     module.main()
     archive_path = next((root / ".yggdrasil-runtime/deploy-oc").glob("*/yggdrasil-oc.tar.gz"))
     with tarfile.open(archive_path) as archive:
+        assert "deploy/oc/Caddyfile" in archive.getnames()
+        assert "deploy/oc/gateway.env" not in archive.getnames()
         manifest = json.load(archive.extractfile("deployment-manifest.json"))
         assert set(manifest["account_databases"]) == {"treechat.db.users/accounts.db", f"treechat.db.users/{user['id']}.db"}
         for name, digest in manifest["account_databases"].items():

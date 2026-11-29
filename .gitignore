@@ -27,6 +27,7 @@ treechat.db
 *.p12
 *.pfx
 .env
+gateway.env
 
 # Local browser validation artifacts and test caches
 .playwright-cli/

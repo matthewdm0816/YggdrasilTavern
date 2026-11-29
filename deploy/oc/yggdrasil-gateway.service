@@ -6,6 +6,7 @@ Requires=yggdrasil-tavern.service
 [Service]
 Type=simple
 EnvironmentFile=%h/YggdrasilTavern/shared/gateway.env
+EnvironmentFile=%h/.config/YggdrasilTavern/gateway.env
 ExecStartPre=/usr/bin/caddy validate --config %h/YggdrasilTavern/current/deploy/oc/Caddyfile --adapter caddyfile
 ExecStart=/usr/bin/caddy run --config %h/YggdrasilTavern/current/deploy/oc/Caddyfile --adapter caddyfile
 ExecReload=/usr/bin/caddy reload --config %h/YggdrasilTavern/current/deploy/oc/Caddyfile --adapter caddyfile

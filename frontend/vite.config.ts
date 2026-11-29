@@ -27,7 +27,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    allowedHosts: ["tavern.example.invalid"],
+    allowedHosts: process.env.YGGDRASIL_HOST ? [process.env.YGGDRASIL_HOST] : [],
     https,
     proxy: {
       "/api": {

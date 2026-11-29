@@ -1,5 +1,6 @@
-"""Switch OC's existing 49161 listener, restoring SillyTavern on failure."""
+"""Switch the configured gateway listener, restoring SillyTavern on failure."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -9,6 +10,8 @@ import socket
 import ssl
 import subprocess
 import time
+
+from oc_settings import load_settings
 
 ROOT = Path.home() / "YggdrasilTavern"
 SHARED = ROOT / "shared"
@@ -32,24 +35,35 @@ def wait_port(port, expected_open=True):
     raise RuntimeError(f"Port {port} did not reach its expected state")
 
 
-def https_status(host, port, path="/"):
+def https_status(host, port, public_port, path="/"):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
         with ssl._create_unverified_context().wrap_socket(raw, server_hostname=host) as stream:
-            request = f"GET {path} HTTP/1.1\r\nHost: {host}:49160\r\nConnection: close\r\n\r\n"
+            request = f"GET {path} HTTP/1.1\r\nHost: {host}:{public_port}\r\nConnection: close\r\n\r\n"
             stream.sendall(request.encode())
             return int(stream.recv(4096).split(b"\r\n", 1)[0].split()[1])
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--existing-pid", type=int, help="PID of the existing unmanaged SillyTavern process")
+    options = parser.parse_args()
+    settings = load_settings()
+    host = settings["YGGDRASIL_HOST"]
+    upstream_host = settings["SILLYTAVERN_HOST"]
+    gateway_port = int(settings["YGGDRASIL_GATEWAY_PORT"])
+    public_port = int(settings["YGGDRASIL_PUBLIC_PORT"])
+    upstream_port = int(settings["SILLYTAVERN_UPSTREAM_PORT"])
     managed_pid = subprocess.check_output(
         ["systemctl", "--user", "show", "sillytavern-upstream.service", "-p", "MainPID", "--value"], text=True,
     ).strip()
-    old_pid = int(managed_pid or "0") or 8091
+    old_pid = int(managed_pid or "0") or options.existing_pid
+    if not old_pid or old_pid <= 1:
+        raise ValueError("Supply --existing-pid for an unmanaged SillyTavern listener")
     process = Path("/proc") / str(old_pid)
     if process.stat().st_uid != os.getuid() or Path(os.readlink(process / "cwd")) != ST_ROOT:
         raise RuntimeError("The expected existing SillyTavern process identity has changed")
     args = process.joinpath("cmdline").read_bytes().split(b"\0")
-    if b"server.js" not in args or b"49161" not in args:
+    if b"server.js" not in args or str(gateway_port).encode() not in args:
         raise RuntimeError("The existing process is not the expected SillyTavern listener")
     gateway_env = SHARED / "gateway.env"
     original_gateway = gateway_env.read_text()
@@ -68,30 +82,30 @@ def main():
     try:
         os.kill(old_pid, signal.SIGTERM)
         switched = True
-        wait_port(49161, expected_open=False)
+        wait_port(gateway_port, expected_open=False)
         run("systemctl", "--user", "start", "sillytavern-upstream.service")
-        wait_port(49163)
-        with socket.create_connection(("127.0.0.1", 49163), timeout=5) as raw:
-            with ssl._create_unverified_context().wrap_socket(raw, server_hostname="chat.example.invalid") as stream:
+        wait_port(upstream_port)
+        with socket.create_connection(("127.0.0.1", upstream_port), timeout=5) as raw:
+            with ssl._create_unverified_context().wrap_socket(raw, server_hostname=upstream_host) as stream:
                 assert hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest() == expected_cert
         gateway_env.write_text(
-            f"YGGDRASIL_ROOT={ROOT}\nYGGDRASIL_GATEWAY_PORT=49161\n"
-            "YGGDRASIL_GATEWAY_BIND=0.0.0.0\nSILLYTAVERN_UPSTREAM_PORT=49163\n"
+            f"YGGDRASIL_ROOT={ROOT}\nYGGDRASIL_GATEWAY_BIND=0.0.0.0\n"
         )
         gateway_env.chmod(0o600)
         run("systemctl", "--user", "restart", "yggdrasil-gateway.service")
-        wait_port(49161)
-        for host, path, expected in (
-            ("tavern.example.invalid", "/", 200),
-            ("tavern.example.invalid", "/api/api-profiles", 401),
-            ("chat.example.invalid", "/", 401),
+        wait_port(gateway_port)
+        for site, path, expected in (
+            (host, "/", 200),
+            (host, "/api/api-profiles", 401),
+            (upstream_host, "/", 401),
         ):
-            actual = https_status(host, 49161, path)
+            actual = https_status(site, gateway_port, public_port, path)
             if actual != expected:
-                raise RuntimeError(f"{host}{path} returned HTTP {actual}; expected {expected}")
+                raise RuntimeError(f"{site}{path} returned HTTP {actual}; expected {expected}")
         run("systemctl", "--user", "enable", "sillytavern-upstream.service", "yggdrasil-gateway.service")
-        state = {"gateway_port": 49161, "public_port": 49160, "backend_port": 49162,
-                 "sillytavern_port": 49163, "certificates": "self-signed", "cloudflare": "DNS only"}
+        state = {"gateway_port": gateway_port, "public_port": public_port,
+                 "backend_port": int(settings["YGGDRASIL_BACKEND_PORT"]),
+                 "sillytavern_port": upstream_port, "certificates": "self-signed"}
         (SHARED / "deployment-state.json").write_text(json.dumps(state, indent=2))
         print(json.dumps(state))
     except Exception as failure:
@@ -100,13 +114,13 @@ def main():
                 run("systemctl", "--user", "stop", "yggdrasil-gateway.service")
                 run("systemctl", "--user", "stop", "sillytavern-upstream.service")
                 unit.write_text("\n".join(
-                    "ExecStart=/home/linuxbrew/.linuxbrew/bin/node server.js --port 49161 --listen true"
+                    f"ExecStart=/home/linuxbrew/.linuxbrew/bin/node server.js --port {gateway_port} --listen true"
                     if line.startswith("ExecStart=") else line
                     for line in original_unit.splitlines()
                 ) + "\n")
                 run("systemctl", "--user", "daemon-reload")
                 run("systemctl", "--user", "start", "sillytavern-upstream.service")
-                wait_port(49161)
+                wait_port(gateway_port)
                 gateway_env.write_text(original_gateway)
                 run("systemctl", "--user", "start", "yggdrasil-gateway.service")
                 print("Activation failed; the original SillyTavern public listener was restored.")

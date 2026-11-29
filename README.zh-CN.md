@@ -407,9 +407,9 @@ Python 入口为 `uv run --frozen --python 3.12 python scripts/import-sillytaver
 聊天记录、群聊记录、背景图、缓存、备份和插件代码不在本次配置导入范围；报告列出这些目录和文件数量。整个导入事务遇到错误时回滚，解析错误会阻止正式导入。工具不会向任何导入的 API 地址发送模型请求。
 ## OC 上共用公网端口的部署
 
-当前访问地址为 `https://tavern.example.invalid:49160/`。`tavern.example.invalid` 的 CNAME 指向 `chat.example.invalid`，使用仅 DNS 模式。这个部署只使用 Cloudflare 的 DNS，不使用 Cloudflare 代理、Tunnel、Workers、账户 API 或证书服务。
+部署前，将 `deploy/oc/gateway.env.example` 复制到**部署机**的 `~/.config/YggdrasilTavern/gateway.env`，把文件权限设为 `600`。填入两个域名、公网端口、网关监听端口、后端端口、SillyTavern 端口和 Caddy 管理端口。此文件独立于 Git 和部署包，更新代码时继续使用。运行准备和切换脚本时，把同目录的 `oc_settings.py` 一起复制到部署机。
 
-公网 `49160` 沿用 OC 的内部 `49161` 入口。Caddy 在 `49161` 提供自签名 HTTPS，并按域名分发请求：`tavern.example.invalid` 提供 Yggdrasil 前端，`/api` 转给 `127.0.0.1:49162`；`chat.example.invalid` 转给原有 SillyTavern 的 `127.0.0.1:49163`。访问时由用户在浏览器手动接受自签名证书。两个域名的证书均由 OC 本机生成，不向外部证书机构发请求。
+Caddy 根据域名把请求送到 Yggdrasil 或 SillyTavern，两个站点使用本机签发的 HTTPS 证书。开发时如需用自己的域名访问 Vite，在启动前设置环境变量 `YGGDRASIL_HOST`。
 
 运行目录是 `~/YggdrasilTavern`：`current` 指向当前代码版本，`releases` 保存代码版本，`shared/treechat.db` 和 `shared/backend.env` 保存数据库及现有登录设置。复制本地 SQLite 时使用在线备份；角色、世界书、API 配置、密钥和会话随一致的数据库快照一起复制。
 

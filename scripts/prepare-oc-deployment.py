@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tarfile
 
+from oc_settings import load_settings
+
 
 def run(args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True)
@@ -19,6 +21,8 @@ def main():
     args = parser.parse_args()
     if not args.release.isalnum():
         raise ValueError("Invalid release identifier")
+    gateway = load_settings()
+    origin = f"https://{gateway['YGGDRASIL_HOST']}:{gateway['YGGDRASIL_PUBLIC_PORT']}"
     root = Path.home() / "YggdrasilTavern"
     release = root / "releases" / args.release
     shared = root / "shared"
@@ -60,11 +64,11 @@ def main():
     env_script = (
         "from dotenv import set_key; import sys; "
         "set_key(sys.argv[1], 'TREECHAT_DATABASE_URL', 'sqlite:///' + sys.argv[2]); "
-        "set_key(sys.argv[1], 'TREECHAT_CORS_ORIGINS', 'https://tavern.example.invalid:49160'); "
+        "set_key(sys.argv[1], 'TREECHAT_CORS_ORIGINS', sys.argv[3]); "
         "set_key(sys.argv[1], 'YGGDRASIL_AUTH_COOKIE_SECURE', 'true')"
     )
     python = release / ".venv/bin/python"
-    run([str(python), "-c", env_script, str(shared_env), str(shared_db)])
+    run([str(python), "-c", env_script, str(shared_env), str(shared_db), origin])
     (release / "backend/.env").symlink_to(shared_env)
     (release / "treechat.db").symlink_to(shared_db)
     current = root / "current"
@@ -81,7 +85,8 @@ def main():
     # Only the private backend starts here; no Caddy/public/SillyTavern changes.
     run(["systemctl", "--user", "daemon-reload"])
     run(["systemctl", "--user", "enable", "--now", "yggdrasil-tavern.service"])
-    print(json.dumps({"release": args.release, "backend": "127.0.0.1:49162", "public_listener_changed": False}))
+    print(json.dumps({"release": args.release, "backend": f"127.0.0.1:{gateway['YGGDRASIL_BACKEND_PORT']}",
+                      "public_listener_changed": False}))
 
 
 if __name__ == "__main__":

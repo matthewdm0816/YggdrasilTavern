@@ -68,8 +68,12 @@ def main() -> None:
         if not (ROOT / name).is_file():
             raise FileNotFoundError(f"Required deployment file is missing: {name}")
     files = [ROOT / name for name in required if name != "frontend/dist/index.html"]
-    for directory in ("backend/app", "backend/alembic", "frontend/dist", "deploy/oc"):
+    for directory in ("backend/app", "backend/alembic", "frontend/dist"):
         files.extend(sorted(path for path in (ROOT / directory).rglob("*") if path.is_file() and "__pycache__" not in path.parts))
+    # Only public templates belong in this part of the archive.
+    files.extend(ROOT / "deploy/oc" / name for name in (
+        "Caddyfile", "yggdrasil-gateway.service", "yggdrasil-tavern.service", "sillytavern-upstream.service",
+    ))
     manifest = {
         "release": stamp,
         "files": {path.relative_to(ROOT).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in files},

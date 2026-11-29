@@ -5,7 +5,8 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/YggdrasilTavern/current
-ExecStart=%h/YggdrasilTavern/current/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 49162 --proxy-headers --forwarded-allow-ips 127.0.0.1
+EnvironmentFile=%h/.config/YggdrasilTavern/gateway.env
+ExecStart=%h/YggdrasilTavern/current/.venv/bin/python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port ${YGGDRASIL_BACKEND_PORT} --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=on-failure
 RestartSec=3
 UMask=0077
